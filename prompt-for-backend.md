@@ -1,74 +1,71 @@
-Tolong lengkapi backend API untuk menunjang fitur Asset Inventory pada aplikasi IT Inventory Management System.
+Tolong perbarui API Stock Opname dan Swagger agar mendukung sesi audit multi-aset sesuai UI Asset Inventory.
 
-Sebelum mengubah kode, periksa struktur backend, pola endpoint yang sudah ada, aturan autentikasi/otorisasi, model database, dan kontrak Swagger. Jangan mengubah kontrak endpoint yang sudah dipakai tanpa menjaga kompatibilitas atau menyediakan rencana transisi.
+Kontrak saat ini:
+- GET/POST /api/stock-audits
+- GET/PUT /api/stock-audits/{id}
+- PUT /api/stock-audits/{id}/items
+- POST /api/stock-audits/{id}/items/{itemId}/evidence
+- POST saat ini meminta satu assetId dan StockOpnameType In/Out.
 
-KONDISI API SAAT INI
-- GET /api/assets mendukung pagination, pencarian, sorting, dan filter seperti CatId, GroupId, TypeId, BrandId, BusUnitId, ConditionId, AssetType, dan StatusId.
-- POST /api/assets membuat aset.
-- GET/PUT /api/assets/{id} membaca dan memperbarui aset.
-- POST /api/assets/bulk-business-unit mendukung perubahan Business Unit massal.
-- POST /api/assets/import, GET /api/assets/export, dan GET /api/assets/import-template sudah tersedia.
-- Master Business Unit menggunakan /api/business-units.
-- Master Location menggunakan /api/locations. Satu Business Unit dapat memiliki banyak Location; data Location memiliki relasi busUnitId.
-- AssetDto dan AssetRequest saat ini memiliki busUnitId, tetapi belum memiliki locationId. AssetDto menggunakan assetId sebagai ID internal dan assetPrefix sebagai kode aset.
-- AssetDto juga menyediakan rowVersion; evaluasi dan gunakan untuk menangani konflik saat beberapa pengguna mengubah aset bersamaan.
+Kebutuhan perubahan:
 
-PEKERJAAN YANG DIMINTA
+1. Sesi audit multi-aset
+- Ubah POST /api/stock-audits agar membuat satu sesi yang memiliki banyak item, bukan mewajibkan satu assetId di header.
+- Terima stockOpnameName, auditDate, businessUnit, busUnitId, locationId nullable, dan items[].
+- Set auditor dari identitas pengguna terautentikasi di server; jangan percaya nama/user ID auditor dari client.
+- Set status awal In Progress di server.
+- Hapus stockOpnameType In/Out dari model sesi audit, atau ganti dengan tipe audit yang memang bermakna untuk Stock Opname.
 
-1. Relasi Business Unit dan Location pada aset
-- Tambahkan locationId pada kontrak AssetDto dan AssetRequest.
-- Jika relevan dengan pola response API yang ada, sertakan locationName agar UI dapat menampilkan lokasi tanpa query tambahan.
-- Validasi di backend bahwa Location yang dikirim memang terdaftar dan merupakan milik Business Unit yang dikirim pada aset.
-- Tolak kombinasi Business Unit/Location yang tidak valid dengan respons validasi yang jelas.
-- Jangan hanya mengandalkan validasi frontend.
-- Tinjau data aset yang sudah ada. Buat rencana pemetaan/backfill locationId sebelum menjadikan relasi wajib. Jangan menghapus atau menebak data lokasi lama tanpa strategi migrasi yang aman.
+Contoh body:
+{
+  "stockOpnameName": "Audit Q4",
+  "auditDate": "2026-11-05T00:00:00Z",
+  "businessUnit": "MBP",
+  "busUnitId": 1,
+  "locationId": null,
+  "items": [
+    {
+      "assetId": 123,
+      "physicalQuantity": null,
+      "actualLocationId": 456,
+      "isConfirmed": false,
+      "notes": ""
+    }
+  ]
+}
 
-2. Create dan update aset
-- Pastikan POST /api/assets dan PUT /api/assets/{id} menerima serta menyimpan locationId dan relasi aset lainnya dengan benar.
-- Validasi referensi Category, Group, Type, Brand, Model, Status, Condition, Business Unit, dan Location sesuai relasi yang berlaku.
-- Tetap bedakan ID internal assetId dengan kode bisnis assetPrefix.
-- Terapkan validasi keunikan untuk kode aset, serial number, asset tag, dan SAP material number sesuai aturan bisnis yang disepakati.
-- Gunakan rowVersion atau mekanisme konkurensi yang sudah ada untuk mendeteksi update yang memakai data lama. Kembalikan konflik secara eksplisit, bukan menimpa perubahan pengguna lain diam-diam.
+2. Snapshot dan data item
+- Gunakan assetId sebagai ID internal numerik, bukan assetCode.
+- Saat membuat sesi, ambil systemQuantity, systemLocationId/Name, assetCode, dan assetPrefix dari data aset server; jangan menerima snapshot tersebut dari client.
+- Dukung physicalQuantity null untuk item yang belum dihitung.
+- Sertakan stockOpnameDetailId, assetId, assetCode, assetPrefix, systemQuantity, systemLocationId/Name, physicalQuantity nullable, variance, actualLocationId/Name, finding, isConfirmed, confirmedBy/At, notes, dan evidencePaths pada item response.
+- Validasi bahwa aset dan lokasi memang termasuk Business Unit sesi.
+- Hitung variance/finding di server dari snapshot dan physicalQuantity.
+- Hanya approver berwenang yang boleh mengubah isConfirmed; confirmedBy/At harus ditetapkan server.
+- PUT /api/stock-audits/{id}/items harus menyimpan daftar item secara transaksional dan mempertahankan ID item yang sudah ada.
 
-3. Pemindahan aset massal
-- Sediakan endpoint bulk transfer yang menerima daftar assetIds, busUnitId, dan locationId tujuan.
-- Operasi harus atomik atau mengembalikan hasil per aset secara eksplisit; jangan melaporkan semua berhasil jika sebagian gagal.
-- Validasi bahwa Location tujuan merupakan milik Business Unit tujuan.
-- Kembalikan jumlah aset berhasil/gagal dan rincian kegagalan per aset.
-- Catat nilai Business Unit/Location sebelumnya, nilai tujuan, waktu, pelaku, dan alasan jika alasan diwajibkan oleh aturan bisnis.
-- Pertahankan endpoint /api/assets/bulk-business-unit untuk kompatibilitas, atau dokumentasikan mekanisme migrasi jika endpoint itu diganti.
+3. Daftar dan detail
+- GET daftar tetap mendukung pagination, search, sort, filter Business Unit, serta mengembalikan itemCount, verifiedCount, discrepancyCount, locationId/locationName, auditorName, tanggal, status, dan nomor/nama sesi.
+- GET detail mengembalikan header sesi beserta seluruh item dan bukti yang terkait.
+- Dokumentasikan bentuk response/error di Swagger.
 
-4. Pencarian, filter, pagination, dan sorting
-- Pastikan pagination/filter di GET /api/assets benar-benar dilakukan di server.
-- Tambahkan filter locationId dan filter pencarian yang mencakup kode aset, nama/model, serial, tag, PO, SAP material, Business Unit, dan Location.
-- Batasi sortBy ke daftar kolom yang diizinkan agar aman dan konsisten.
-- Pastikan totalCount, totalPages, hasPrevious, dan hasNext konsisten dengan filter yang diterapkan.
+4. Evidence
+- Pertahankan POST upload multipart field file, PNG/JPEG/PDF maksimal 10 MB.
+- Kembalikan path relatif yang dapat dibaca melalui sesi terautentikasi, misalnya:
+  /api/stock-audits/{id}/items/{itemId}/evidence/{evidenceId}
+- Tambahkan GET path tersebut untuk mengunduh/menampilkan bukti dengan authorization yang sama.
+- Tambahkan DELETE path tersebut untuk menghapus bukti.
+- Pastikan proxy dapat meneruskan file dan response binary beserta content-type.
 
-5. Impor dan ekspor
-- Pastikan POST /api/assets/import memvalidasi setiap baris di server, termasuk relasi master dan Business Unit/Location, duplikasi, serta format nilai.
-- Kembalikan hasil per baris: nomor baris, status, dan pesan kesalahan yang dapat ditindaklanjuti.
-- Tangani import ulang dengan aman dan jangan membuat duplikat tanpa disengaja.
-- Pastikan template impor dan format ekspor sesuai dengan field/API terbaru, termasuk Business Unit dan Location.
+5. Finalisasi inventory
+- Tambahkan POST /api/stock-audits/{id}/complete dengan body { "updateLocation": boolean }.
+- Jalankan finalisasi dalam satu transaksi: kunci sesi, ubah status menjadi Completed, dan terapkan quantity hanya untuk item yang dikonfirmasi approver.
+- Bila updateLocation true, terapkan actualLocationId pada item yang dikonfirmasi.
+- Item yang belum pernah dihitung dapat ditutup sebagai quantity 0/finding “Fisik tidak ada”, tetapi jangan ubah inventory untuk item yang tidak dikonfirmasi.
+- Cegah finalisasi ganda dan kembalikan detail sesi final serta hasil yang konsisten.
+- Tangani konflik perubahan stok sejak snapshot dengan response 409 yang terstruktur.
 
-6. Penghapusan dan audit
-- Periksa apakah penghapusan aset memang diperbolehkan oleh aturan bisnis. Jika ya, sediakan endpoint yang sesuai dengan strategi soft-delete atau mekanisme retensi yang berlaku.
-- Jangan menghapus aset yang masih direferensikan transaksi atau audit tanpa aturan yang jelas.
-- Catat perubahan penting pada aset dan perpindahan lokasi dalam audit trail yang memuat pelaku, waktu, nilai sebelum/sesudah, dan sumber perubahan.
-
-7. Keamanan dan dokumentasi
-- Terapkan autentikasi dan otorisasi per operasi sesuai role/permission yang sudah digunakan backend.
-- Validasi input di server dan gunakan respons error terstruktur yang konsisten dengan API saat ini.
-- Jangan mengekspos field internal atau informasi sensitif yang tidak diperlukan.
-- Perbarui Swagger/OpenAPI untuk seluruh request, response, filter, dan error baru.
-- Sertakan migration/backfill bila perubahan skema membutuhkannya, berikut cara rollback atau mitigasi yang aman.
-
-KRITERIA PENERIMAAN
-- Aset dapat dibuat dan diperbarui melalui API dengan Business Unit dan Location yang valid.
-- API menolak Location yang bukan milik Business Unit yang dikirim.
-- Pemindahan massal mengubah Business Unit dan Location secara konsisten serta melaporkan kegagalan secara akurat.
-- Pencarian/filter/pagination memberikan hasil dan metadata yang benar di server.
-- Import memberi laporan validasi per baris dan tidak membuat duplikat yang tidak disengaja.
-- Konflik rowVersion ditangani eksplisit.
-- Perubahan skema mempertahankan makna data lama melalui rencana backfill yang terdokumentasi.
-- Endpoint lama tetap kompatibel atau perubahan kontraknya memiliki rencana transisi yang jelas.
-- Tambahkan automated tests untuk validasi relasi, CRUD, bulk transfer, pagination/filter, import, otorisasi, dan konflik update.
+6. Keamanan dan pengujian
+- Terapkan authorization pada seluruh endpoint dan validasi akses approver untuk konfirmasi/finalisasi.
+- Tambahkan tes untuk multi-aset, scope Business Unit/Location, quantity null, bukti upload/download/delete, akses non-approver, finalisasi atomik, finalisasi ganda, dan konflik 409.
+- Perbarui Swagger agar request/response mencerminkan kontrak implementasi.
